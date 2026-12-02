@@ -29,6 +29,7 @@ background_workers() {
     return 0
 }
 
+# Whether the php-fpm of PHP_VERSION runs. start_web checks it after its start.
 php_fpm_running() {
     pgrep -x "php-fpm$PHP_VERSION" >/dev/null
 }
