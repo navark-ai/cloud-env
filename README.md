@@ -24,7 +24,7 @@ Only a change of the VM needs a release here.
 | `setup.sh`, `packages.sh`, `defaults.sh`, `stacks/`, `env.defaults`, `env.reverb` | Same. Install packages, dependencies, databases, demo data, assets and skills, for the project's stack (`stacks/<stack>.sh`). The platform then snapshots the disk. About 3.5 minutes on a large project |
 | `stacks.json` | Read by Navark's setup wizard: the stacks, versions and databases of this version, and the references for the stacks it does not cover |
 | `session-start.sh`, `session-context.md` | A hook in the VM's `~/.claude/settings.json`, at every session start and resume. Writes the values file of the flow, compares the versions the checkout asks for with the snapshot's ("Versions after a push"), starts the services, runs `cloud-sync`, gives the agent its context, which says how to get the ticket flow |
-| `bin/cloud-sync` | After every checkout. Updates only what changed: Composer, npm, migrations, assets. Then restarts the workers, checks that they are up, and says `FAILED` for a step or a worker that did not work |
+| `bin/cloud-sync` | After every checkout. Switches PHP when the checkout asks for another one ("Versions after a push"), then updates only what changed: Composer, npm, migrations, assets. Then restarts the workers, checks that they are up, and says `FAILED` for a step or a worker that did not work |
 | `hooks/flow-hook.py` | At seven hook events of Claude Code (`SessionStart`, `Stop`, `SubagentStart`, `SubagentStop`, `PreCompact`, `PostCompact`, `SessionEnd`). Runs the common part of the flow's hook for that event, if there is one, and never changes the session. See "The flow" |
 | `hooks/guard-bash.py`, `git-hooks/pre-push` | Before every command and every push. Refuse a merge, a push to a release branch, a branch deletion, and every tool of the remote session server except the pull request subscription. Let through one merge: a pull request from a `feat/` or `fix/` branch into `dev` whose checks all passed, for the auto-merge |
 | The ticket flow, not in this repository | Navark serves it at each run (`get_flow`). See "The flow" |
@@ -102,7 +102,17 @@ A push does not make a new snapshot: the platform makes one only when the enviro
 | Database engine or version | Keeps the snapshot's server, and names it in the context: a server is never replaced in a session, its data would not follow | `WARNING: the checkout asks for MySQL 8.4, and this snapshot has MySQL 8.0, which this session uses. ...` |
 | Stack | Keeps the snapshot's | `WARNING: the checkout is a custom project, and this snapshot was set up for the laravel stack. ...` |
 
-Each warning ends with the way out: a new snapshot, by changing the number in the environment's setup script ("Change it"). That rebuilds the snapshot of every project, so do it once the change is merged into the branch the sessions start from. `tests/vm` runs this case (`version-change`): a snapshot on PHP 8.3 and MySQL 8.0, then a commit that asks for PHP 8.4 and MySQL 8.4. Every warning of this repository is in English, like the rest of the session context.
+A session can also check out another branch after it started, and that branch can ask for another PHP. So `cloud-sync`, after every checkout of a Laravel project, first compares the PHP the checkout asks for (read as at session start) with the VM's, and follows the branch both ways, up or back:
+
+| `cloud-sync` | What it does | The agent reads |
+|---|---|---|
+| Same PHP, the usual case | Nothing more than before: no line, no network call | Nothing |
+| Another PHP | Switches to it before Composer: installs it with apt the first time (about a minute), uses the one already in the VM after that, serves the site with it (php-fpm of that version alone, nginx restarted) and records it in `installed.sh`, so a resume or the next `cloud-sync` does nothing. The workers restart on it at the end of `cloud-sync` | `php: switched from 8.3 to 8.4 (the checkout asks for it)` |
+| Another PHP that cannot be installed | Keeps the VM's PHP for the command line and the site, skips Composer, runs the other steps, and exits non-zero | `php: FAILED, the checkout asks for 8.4, this VM stays on 8.3, see /var/log/cloud-env/sync-php.log` |
+
+Session start and `cloud-sync` share this switch (`follow_checkout_php` in `packages.sh`). `cloud-sync` changes only PHP: the database and the stack get their warning at the next session start only, and a custom project's PHP is never read. Each switch to a PHP the snapshot does not have costs that minute again at each new VM, since the snapshot is made from the branch the sessions start from.
+
+Each warning ends with the way out: a new snapshot, by changing the number in the environment's setup script ("Change it"). That rebuilds the snapshot of every project, so do it once the change is merged into the branch the sessions start from. `tests/vm` runs this case (`version-change`): a snapshot on PHP 8.3 and MySQL 8.0 and a session on that branch, then a commit that asks for PHP 8.4 and MySQL 8.4 and `cloud-sync`, then the way back to 8.3, then a session start on the 8.4 commit. Every warning of this repository is in English, like the rest of the session context.
 
 ### Another stack
 
