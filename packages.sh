@@ -140,17 +140,33 @@ switch_php_version() {
     configure_nginx || return 1
 }
 
-# Stops php-fpm of the given version and nginx, then starts the site on $PHP_VERSION. Usage: restart_web <old version>
+# Stops the site on the given PHP (stop_web of the stack), waits about 5 s for it to stop, then starts it
+# on $PHP_VERSION. Returns 1 when the old processes are still there: start_web would then leave them be.
+# Usage: restart_web <old version>
 restart_web() {
-    local attempt
+    local old="$1" attempt
 
-    pkill -x "php-fpm$1" 2>/dev/null
-    pkill -x nginx 2>/dev/null
+    PHP_VERSION="$old" stop_web
     for attempt in $(seq 1 20); do
-        pgrep -x nginx >/dev/null || pgrep -x "php-fpm$1" >/dev/null || break
+        pgrep -x nginx >/dev/null || pgrep -x "php-fpm$old" >/dev/null || break
         sleep 0.25
     done
+    if pgrep -x nginx >/dev/null || pgrep -x "php-fpm$old" >/dev/null; then
+        return 1
+    fi
     start_web
+}
+
+# Whether php-fpm of $PHP_VERSION and nginx run, waiting about 5 s for them: a daemon that dies while it
+# starts still lets start_web return 0.
+web_is_up() {
+    local attempt
+
+    for attempt in $(seq 1 20); do
+        pgrep -x "php-fpm$PHP_VERSION" >/dev/null && pgrep -x nginx >/dev/null && return 0
+        sleep 0.25
+    done
+    return 1
 }
 
 # The one place where a VM follows the PHP of its checkout, for session-start.sh and cloud-sync. When the
@@ -167,7 +183,7 @@ follow_checkout_php() {
     [ -n "$wanted" ] && [ "$wanted" != "$previous" ] || return 0
 
     {
-        if switch_php_version "$wanted" && write_installed_versions && restart_web "$previous"; then
+        if switch_php_version "$wanted" && restart_web "$previous" && web_is_up && write_installed_versions; then
             echo "cloud-env: PHP $previous -> $wanted"
             return 0
         fi
@@ -177,8 +193,8 @@ follow_checkout_php() {
         update-alternatives --set php "/usr/bin/php$previous"
         configure_nginx
         write_installed_versions
-        # The site goes back on the old PHP if it was up, or if the switch had stopped it.
-        if pgrep -x "php-fpm$wanted" >/dev/null || ! pgrep -x nginx >/dev/null; then
+        # The site goes back on the old PHP, unless it still runs there untouched (the install failed).
+        if pgrep -x "php-fpm$wanted" >/dev/null || ! pgrep -x "php-fpm$previous" >/dev/null || ! pgrep -x nginx >/dev/null; then
             restart_web "$wanted"
         fi
         return 1

@@ -107,9 +107,18 @@ configure_nginx() {{ echo "configure_nginx $PHP_VERSION" >>"{self.calls}"; }}
         self.command('update-alternatives', f'echo "update-alternatives $*" >>"{self.calls}"; echo "${{3#/usr/bin/php}}" >"{self.directory}/php-current"')
         self.command('apt-get', f'echo "apt-get $*" >>"{self.calls}"; [ ! -f "{self.directory}/apt-fails" ]')
         self.command('curl', f'echo "curl $*" >>"{self.calls}"')
-        for name in ('ln', 'pkill', 'nginx', 'npm', 'php', 'php-fpm8.3', 'php-fpm8.4'):
+        for name in ('ln', 'npm', 'php'):
             self.command(name, f'echo "{name} $*" >>"{self.calls}"')
-        self.command('pgrep', 'exit 1')
+        # The web server: a file in running/ per process. The VM serves the site on PHP 8.3 at first, and a
+        # daemon whose name is in fails-to-start dies as soon as it starts.
+        self.running = self.directory / 'running'
+        self.running.mkdir()
+        for name in ('nginx', 'php-fpm8.3'):
+            (self.running / name).touch()
+        for name in ('nginx', 'php-fpm8.3', 'php-fpm8.4'):
+            self.command(name, f'echo "{name} $*" >>"{self.calls}"\ngrep -qx {name} "{self.directory}/fails-to-start" 2>/dev/null || touch "{self.running}/{name}"')
+        self.command('pkill', f'echo "pkill $*" >>"{self.calls}"; rm -f "{self.running}/$2"')
+        self.command('pgrep', f'[ -f "{self.running}/$2" ]')
         self.command('python3', f'case "$*" in *detect.py*) echo "detect.py" >>"{self.calls}" ;; esac\nexec /usr/bin/python3 "$@"')
 
     def command(self, name, body, folder=None):
@@ -205,6 +214,23 @@ configure_nginx() {{ echo "configure_nginx $PHP_VERSION" >>"{self.calls}"; }}
         self.assertEqual((self.directory / 'php-current').read_text().strip(), '8.3')
         self.assertIn('configure_nginx 8.3', calls)
         self.assertIn("INSTALLED_PHP_VERSION='8.3'", (self.state / 'installed.sh').read_text())
+
+    def test_a_new_php_fpm_that_does_not_come_up_puts_the_site_back_on_the_old_php(self):
+        self.project(php='8.4')
+        (self.directory / 'fails-to-start').write_text('php-fpm8.4\n')
+
+        result, calls = self.sync()
+
+        log = f'{self.directory}/logs/sync-php.log'
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.php_lines(result.stdout), [f'php: FAILED, the checkout asks for 8.4, this VM stays on 8.3, see {log}'])
+        self.assertNotIn('cloud-sync: ok', result.stdout)
+        self.assertFalse([call for call in calls if call.startswith('composer-install')], calls)
+        self.assertEqual((self.directory / 'php-current').read_text().strip(), '8.3')
+        self.assertIn('configure_nginx 8.3', calls)
+        self.assertIn("INSTALLED_PHP_VERSION='8.3'", (self.state / 'installed.sh').read_text())
+        # The site runs again on PHP 8.3.
+        self.assertEqual(sorted(path.name for path in self.running.iterdir()), ['nginx', 'php-fpm8.3'])
 
     def test_the_same_php_prints_nothing_and_calls_no_network(self):
         self.project(php='8.3')
