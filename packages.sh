@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# apt sources, packages and the PHP site, for setup.sh and for session-start.sh, which installs another PHP
-# when the checkout asks for one the snapshot does not have. Sourced after lib.sh.
+# apt sources, packages and the PHP site, for setup.sh, and for session-start.sh and cloud-sync, which
+# switch to another PHP when the checkout asks for one (follow_checkout_php). Sourced after lib.sh.
 
 IMAGE_PHP_VERSION="8.3"
 IMAGE_MYSQL_VERSION="8.0"
@@ -116,15 +116,19 @@ configure_nginx() {
     nginx -t
 }
 
-# Installs the PHP a checkout asks for when the snapshot has another one, for this VM only: about a
-# minute at each new VM, until a new snapshot has it. The database is never touched. Prints nothing; the
-# caller reports. Usage: switch_php_version <version>
+php_fpm_installed() {
+    [ -x "/usr/sbin/php-fpm$1" ]
+}
+
+# Installs the PHP a checkout asks for when the VM has another one, for this VM only: about a minute the
+# first time, until a new snapshot has it. The database is never touched. Prints nothing; the caller
+# reports. Usage: switch_php_version <version>
 switch_php_version() {
-    local wanted="$1" previous="$PHP_VERSION"
+    local wanted="$1"
 
     [[ "$wanted" =~ ^8\.[0-9]{1,2}$ ]] || return 1
     PHP_VERSION="$wanted"
-    if [ ! -x "/usr/sbin/php-fpm$wanted" ]; then
+    if ! php_fpm_installed "$wanted"; then
         add_version_sources || return 1
         apt_get "$APT_UPDATE_LIMIT" update -qq || return 1
         # shellcheck disable=SC2046
@@ -134,8 +138,49 @@ switch_php_version() {
     ln -sf /usr/bin/php "/usr/local/bin/php${wanted//./}"
     configure_php || return 1
     configure_nginx || return 1
+}
 
-    pkill -x "php-fpm$previous" 2>/dev/null
+# Stops php-fpm of the given version and nginx, then starts the site on $PHP_VERSION. Usage: restart_web <old version>
+restart_web() {
+    local attempt
+
+    pkill -x "php-fpm$1" 2>/dev/null
     pkill -x nginx 2>/dev/null
-    write_installed_versions
+    for attempt in $(seq 1 20); do
+        pgrep -x nginx >/dev/null || pgrep -x "php-fpm$1" >/dev/null || break
+        sleep 0.25
+    done
+    start_web
+}
+
+# The one place where a VM follows the PHP of its checkout, for session-start.sh and cloud-sync. When the
+# checkout is a Laravel project that asks for another PHP than the VM's: switches to it (apt only when its
+# php-fpm is missing), serves the site with it and records it in installed.sh, so that a resume or the next
+# cloud-sync does nothing. When that fails, puts back the PHP the VM had, for the command line and the site.
+# Does nothing, with no network call, when the versions match or the stack is not laravel. Prints nothing:
+# its output goes to the log, and the caller reports, comparing PHP_VERSION to what it was.
+# Usage: follow_checkout_php <wanted stack> <wanted php> <log>; returns 1 when the switch failed.
+follow_checkout_php() {
+    local wanted_stack="$1" wanted="$2" log="$3" previous="$PHP_VERSION"
+
+    [ "$STACK" = "laravel" ] && [ "$wanted_stack" = "laravel" ] || return 0
+    [ -n "$wanted" ] && [ "$wanted" != "$previous" ] || return 0
+
+    {
+        if switch_php_version "$wanted" && write_installed_versions && restart_web "$previous"; then
+            echo "cloud-env: PHP $previous -> $wanted"
+            return 0
+        fi
+
+        echo "cloud-env: PHP $wanted failed, back to PHP $previous"
+        PHP_VERSION="$previous"
+        update-alternatives --set php "/usr/bin/php$previous"
+        configure_nginx
+        write_installed_versions
+        # The site goes back on the old PHP if it was up, or if the switch had stopped it.
+        if pgrep -x "php-fpm$wanted" >/dev/null || ! pgrep -x nginx >/dev/null; then
+            restart_web "$wanted"
+        fi
+        return 1
+    } >"$log" 2>&1
 }

@@ -26,20 +26,15 @@ version_notes=""
 # push"). PHP holds no data, so this session installs the one asked; the database only gets a warning.
 if [ -f "$INSTALLED_FILE" ]; then
     read -r wanted_stack wanted_php wanted_engine wanted_mysql wanted_postgres <<<"$(wanted_versions)"
-    if [ "$STACK" = "laravel" ] && [ "$wanted_stack" = "laravel" ] && [ -n "$wanted_php" ] && [ "$wanted_php" != "$PHP_VERSION" ]; then
-        source "$CLOUD_DIR/packages.sh"
-        snapshot_php="$PHP_VERSION"
-        if switch_php_version "$wanted_php" >"$LOG_DIR/session-php.log" 2>&1; then
-            version_notes="$version_notes
-- WARNING: the checkout asks for PHP $wanted_php, and this snapshot has PHP $snapshot_php. This session installed PHP $wanted_php, which costs about a minute at each new VM until a new snapshot has it: change the number in the environment's setup script (README, \"Change it\")."
-        else
-            PHP_VERSION="$snapshot_php"
-            update-alternatives --set php "/usr/bin/php$PHP_VERSION" >/dev/null 2>&1
-            configure_nginx >/dev/null 2>&1
-            version_notes="$version_notes
+    source "$CLOUD_DIR/packages.sh"
+    snapshot_php="$PHP_VERSION"
+    if ! follow_checkout_php "$wanted_stack" "$wanted_php" "$LOG_DIR/session-php.log"; then
+        version_notes="$version_notes
 - WARNING: the checkout asks for PHP $wanted_php, and this snapshot has PHP $snapshot_php. Installing PHP $wanted_php failed (see $LOG_DIR/session-php.log), so this session runs PHP $snapshot_php. A new snapshot installs it: change the number in the environment's setup script (README, \"Change it\")."
-            problems="$problems php-$wanted_php"
-        fi
+        problems="$problems php-$wanted_php"
+    elif [ "$PHP_VERSION" != "$snapshot_php" ]; then
+        version_notes="$version_notes
+- WARNING: the checkout asks for PHP $wanted_php, and this snapshot has PHP $snapshot_php. This session installed PHP $wanted_php, which costs about a minute at each new VM until a new snapshot has it: change the number in the environment's setup script (README, \"Change it\")."
     fi
     while IFS= read -r line; do
         [ -n "$line" ] && version_notes="$version_notes
@@ -55,7 +50,8 @@ start_web || problems="$problems web"
 repair_mailpit
 start_mailpit
 
-sync_output="$("$CLOUD_DIR/bin/cloud-sync" --no-restart 2>&1)"
+# The PHP of the checkout is followed above: cloud-sync does not try a failed install again.
+sync_output="$(CLOUD_ENV_PHP_FOLLOWED=1 "$CLOUD_DIR/bin/cloud-sync" --no-restart 2>&1)"
 start_workers
 for worker in $(workers_not_up); do
     problems="$problems $worker"
