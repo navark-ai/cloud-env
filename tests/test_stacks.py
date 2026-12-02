@@ -69,6 +69,64 @@ install_application && install_demo_data
                 self.assertEqual(connection.execute('SELECT locale FROM users ORDER BY rowid').fetchall(), [('fr',), ('en',)])
 
 
+class StartWebTest(unittest.TestCase):
+    """start_web of the laravel stack, with fake php-fpm, nginx and pgrep that keep the running processes in a file."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.folder = pathlib.Path(directory.name)
+        self.bin = self.folder / 'bin'
+        self.bin.mkdir()
+        self.running = self.folder / 'running'
+        self.running.write_text('')
+        self.calls = self.folder / 'calls'
+        self.calls.write_text('')
+        # Each fake records its call, then does what its variable says: start, fail, or exit 0 and not run.
+        for name, mode in [('php-fpm8.3', 'FPM_MODE'), ('nginx', 'NGINX_MODE')]:
+            self.fake(name, f'''echo {name} >>"$CALLS"
+case "${mode}" in
+    fail) exit 1 ;;
+    dies) exit 0 ;;
+    *) echo {name} >>"$RUNNING" ;;
+esac
+''')
+        self.fake('pgrep', '[ "$1" = -x ] && grep -qx "$2" "$RUNNING"')
+
+    def fake(self, name, body):
+        command = self.bin / name
+        command.write_text(f'#!/bin/bash\n{body}\n')
+        command.chmod(0o755)
+
+    def start_web(self, fpm='start', nginx='start'):
+        script = f'source "{ROOT}/stacks/laravel.sh"\nmkdir() {{ :; }}\nstart_web\n'
+        environment = {'PATH': f'{self.bin}:/usr/bin:/bin', 'PHP_VERSION': '8.3', 'RUNNING': str(self.running),
+                       'CALLS': str(self.calls), 'FPM_MODE': fpm, 'NGINX_MODE': nginx}
+        result = subprocess.run(['bash', '-s'], input=script, capture_output=True, text=True, env=environment)
+        return result.returncode, self.calls.read_text().split()
+
+    def test_both_start(self):
+        self.assertEqual(self.start_web(), (0, ['php-fpm8.3', 'nginx']))
+
+    def test_both_already_running_start_nothing(self):
+        self.running.write_text('php-fpm8.3\nnginx\n')
+        self.assertEqual(self.start_web(fpm='fail', nginx='fail'), (0, []))
+
+    def test_php_fpm_that_fails_to_start_fails(self):
+        status, calls = self.start_web(fpm='fail')
+        self.assertNotEqual(status, 0)
+        # nginx still starts, as before: the failure is reported, not hidden behind a refused connection.
+        self.assertEqual(calls, ['php-fpm8.3', 'nginx'])
+
+    def test_php_fpm_that_is_not_running_after_its_start_fails(self):
+        status, _ = self.start_web(fpm='dies')
+        self.assertNotEqual(status, 0)
+
+    def test_nginx_that_fails_to_start_fails(self):
+        status, _ = self.start_web(nginx='fail')
+        self.assertNotEqual(status, 0)
+
+
 class DatabaseEnvTest(unittest.TestCase):
     def env(self, engine):
         return run(f'source "{LIB}" 2>/dev/null\nDATABASE_ENGINE={engine}; APP_DATABASE=shop\ndatabase_env\n')
