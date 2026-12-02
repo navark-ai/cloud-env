@@ -29,7 +29,8 @@ class AptTest(unittest.TestCase):
 
     def run_script(self, script, **environment):
         path = f'{self.directory}/bin:{os.path.dirname(TIMEOUT or "/usr/bin/timeout")}:/usr/bin:/bin'
-        environment = {'PATH': path, 'CLOUD_ENV_STATE_DIR': f'{self.directory}/state', 'CLOUD_ENV_LOG_DIR': f'{self.directory}/logs', **environment}
+        environment = {'PATH': path, 'CLOUD_ENV_STATE_DIR': f'{self.directory}/state', 'CLOUD_ENV_LOG_DIR': f'{self.directory}/logs',
+                       'CLOUD_ENV_HOME_DIR': f'{self.directory}/home', **environment}
         script = f'source "{LIB}" 2>/dev/null\nsource "{PACKAGES}"\n{script}\n'
         return subprocess.run(['bash', '-s'], input=script, capture_output=True, text=True, env=environment, timeout=60)
 

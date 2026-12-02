@@ -5,13 +5,16 @@ import subprocess
 import tempfile
 import unittest
 
+from tests.isolation import without_machine_state
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 LIB = ROOT / 'lib.sh'
 PACKAGES = ROOT / 'packages.sh'
 
 
 def run(script, **environment):
-    return subprocess.run(['bash', '-s'], input=script, capture_output=True, text=True, check=True, env={'PATH': '/usr/bin:/bin:/usr/local/bin', **environment}).stdout
+    with without_machine_state() as isolated:
+        return subprocess.run(['bash', '-s'], input=script, capture_output=True, text=True, check=True, env={'PATH': '/usr/bin:/bin:/usr/local/bin', **isolated, **environment}).stdout
 
 
 class FindRootDirTest(unittest.TestCase):

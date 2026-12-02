@@ -1,9 +1,12 @@
 """Run with: python3 -m unittest discover tests"""
+import os
 import pathlib
 import shutil
 import subprocess
 import tempfile
 import unittest
+
+from tests.isolation import without_machine_state
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 LIB = ROOT / 'lib.sh'
@@ -21,7 +24,9 @@ VALUES_FILE="{state_dir}/values.sh"
 {lines}
 write_flow_values
 '''
-    subprocess.run(['bash', '-s'], input=script, capture_output=True, text=True, check=True, env=environment)
+    with without_machine_state() as isolated:
+        environment = {**(os.environ if environment is None else environment), **isolated}
+        subprocess.run(['bash', '-s'], input=script, capture_output=True, text=True, check=True, env=environment)
     return pathlib.Path(state_dir) / 'values.sh'
 
 

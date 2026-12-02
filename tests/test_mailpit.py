@@ -5,6 +5,8 @@ import subprocess
 import tempfile
 import unittest
 
+from tests.isolation import without_machine_state
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 LIB = ROOT / 'lib.sh'
 
@@ -30,8 +32,9 @@ ROOT_DIR="{self.directory}/project"
 install_mailpit() {{ {install}; }}
 repair_mailpit
 '''
-        environment = {'PATH': f'{self.directory}/bin:/usr/bin:/bin'}
-        return subprocess.run(['bash', '-s'], input=script, capture_output=True, text=True, env=environment).returncode
+        with without_machine_state() as isolated:
+            environment = {'PATH': f'{self.directory}/bin:/usr/bin:/bin', **isolated}
+            return subprocess.run(['bash', '-s'], input=script, capture_output=True, text=True, env=environment).returncode
 
     def test_a_repair_puts_the_mail_back_on_mailpit_after_the_setup_fell_back_to_the_log(self):
         self.env_file.write_text('APP_NAME=Demo\nMAIL_MAILER=log\nMAIL_PORT=1025\n')
