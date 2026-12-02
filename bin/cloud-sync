@@ -12,8 +12,24 @@ failed=0
 if [ "$STACK" = "custom" ]; then
     sync_project || failed=1
 else
+    # The checkout can ask for another PHP than the VM's (README, "Versions after a push"). Composer needs it.
+    # session-start.sh has just done this, and says so, so that a failed install is not tried twice.
+    php_ok=1
+    if [ -f "$INSTALLED_FILE" ] && [ -z "${CLOUD_ENV_PHP_FOLLOWED:-}" ]; then
+        source "$CLOUD_DIR/packages.sh"
+        read -r wanted_stack wanted_php _ <<<"$(wanted_versions)"
+        vm_php="$PHP_VERSION"
+        if ! follow_checkout_php "$wanted_stack" "$wanted_php" "$LOG_DIR/sync-php.log"; then
+            echo "php: FAILED, the checkout asks for $wanted_php, this VM stays on $vm_php, see $LOG_DIR/sync-php.log"
+            php_ok=0
+            failed=1
+        elif [ "$PHP_VERSION" != "$vm_php" ]; then
+            echo "php: switched from $vm_php to $PHP_VERSION (the checkout asks for it)"
+        fi
+    fi
+
     composer_print="$(fingerprint composer.lock composer.json)"
-    if state_changed composer "$composer_print"; then
+    if [ "$php_ok" = 1 ] && state_changed composer "$composer_print"; then
         if "$CLOUD_DIR/bin/composer-install" >"$LOG_DIR/sync-composer.log" 2>&1; then
             remember_state composer "$composer_print"
             echo "composer: installed"

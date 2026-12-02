@@ -41,12 +41,6 @@ echo "setup: $(($(date +%s) - started)) s"
 echo "--- steps"; cat /var/lib/cloud-env/steps
 echo "--- detected"; cat /var/lib/cloud-env/detected.sh 2>/dev/null
 
-if [ "$CELL_FIXTURE" = version-change ]; then
-    # A push after the snapshot: the project now asks for PHP 8.4 and MySQL 8.4.
-    sed -i -e 's/^PHP_VERSION=.*/PHP_VERSION="8.4"/' -e 's/^MYSQL_VERSION=.*/MYSQL_VERSION="8.4"/' "$root/.claude/cloud.sh"
-    git -C "$root" -c user.email=t@t -c user.name=t commit -qam "Move to PHP 8.4 and MySQL 8.4"
-fi
-
 echo "--- session start"
 CLAUDE_CODE_REMOTE=true bash /opt/cloud-env/session-start.sh >/out/session-start.txt
 sed -n '/## This project/,$p' /out/session-start.txt
@@ -59,6 +53,43 @@ failed_steps="$(awk '$2 != 0 {print $1}' /var/lib/cloud-env/steps | tr '\n' ' ')
 check "every setup step passed" "[ -z '$failed_steps' ] || { echo '$failed_steps'; false; }"
 
 if [ "$CELL_FIXTURE" = version-change ]; then
+    php_is() { php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;' | grep -qx "$1" && pgrep -x "php-fpm$1" && ! pgrep -x "php-fpm$2"; }
+    site_answers() { [ "$(curl -s -o /dev/null -w '%{http_code}' http://localhost/)" = 200 ]; }
+    # The session starts on the branch the snapshot was made from, which still asks for PHP 8.3.
+    check "a session on a branch that asks for 8.3 stays on 8.3" "php_is 8.3 8.4 && ! grep -q 'asks for PHP' /out/session-start.txt && grep -q 'All services answer' /out/session-start.txt"
+
+    # Then a branch whose commit asks for PHP 8.4 and MySQL 8.4 (the ticket's case: a push after the snapshot).
+    start_branch="$(git -C "$root" branch --show-current)"
+    git -C "$root" checkout -q -b dev
+    sed -i -e 's/^PHP_VERSION=.*/PHP_VERSION="8.4"/' -e 's/^MYSQL_VERSION=.*/MYSQL_VERSION="8.4"/' "$root/.claude/cloud.sh"
+    # A change Composer reads, so that it runs after the switch. Only the description: the lock and
+    # vendor/ stay as they are, and Composer downloads nothing.
+    sed -i 's/^    "description": "[^"]*"/    "description": "Moved to PHP 8.4"/' "$root/composer.json"
+    git -C "$root" -c user.email=t@t -c user.name=t commit -qam "Move to PHP 8.4 and MySQL 8.4"
+    (cd "$root" && cloud-sync >/out/sync-to-8.4.txt 2>&1)
+    check "cloud-sync switches to php 8.4 after the checkout" "grep -qx 'php: switched from 8.3 to 8.4 (the checkout asks for it)' /out/sync-to-8.4.txt && tail -n 1 /out/sync-to-8.4.txt | grep -qx 'cloud-sync: ok'"
+    check "composer runs after the switch, on php 8.4" "sed -n '/^php: switched/,\$p' /out/sync-to-8.4.txt | grep -qx 'composer: installed'"
+    check "php 8.4 runs alone after cloud-sync" "php_is 8.4 8.3"
+    check "the site answers 200 on php 8.4 after cloud-sync" "site_answers"
+    (cd "$root" && cloud-sync >/out/sync-again.txt 2>&1)
+    check "a second cloud-sync does nothing for php" "! grep -q '^php:' /out/sync-again.txt && grep -qx 'cloud-sync: ok' /out/sync-again.txt"
+
+    # Back to the branch that asks for 8.3: its php-fpm is still there, so nothing is downloaded.
+    git -C "$root" checkout -q "$start_branch"
+    touch /tmp/before-back
+    (cd "$root" && cloud-sync >/out/sync-to-8.3.txt 2>&1)
+    check "cloud-sync goes back to php 8.3" "grep -qx 'php: switched from 8.4 to 8.3 (the checkout asks for it)' /out/sync-to-8.3.txt && tail -n 1 /out/sync-to-8.3.txt | grep -qx 'cloud-sync: ok'"
+    check "going back downloads nothing" "! find /var/lib/apt/lists /var/cache/apt/archives -type f -newer /tmp/before-back | grep . && ! grep -q 'comes from' /var/log/cloud-env/sync-php.log"
+    check "php 8.3 runs alone, and the site answers 200" "php_is 8.3 8.4 && site_answers"
+
+    # A new session on the 8.4 branch: the session start switches, as before this cloud-sync change. The
+    # PHP 8.4 that cloud-sync installed goes first, so that the session start installs it again with apt.
+    git -C "$root" checkout -q dev
+    # shellcheck disable=SC2046
+    apt-get purge -y -qq $(dpkg-query -W -f='${Package}\n' 'php8.4*') >/out/purge-php-8.4.txt 2>&1
+    check "php 8.4 is gone before the session start" "! [ -x /usr/sbin/php-fpm8.4 ]"
+    CLAUDE_CODE_REMOTE=true bash /opt/cloud-env/session-start.sh >/out/session-start.txt
+    check "the session start installs php 8.4 with apt" "grep -q 'PHP 8.4 comes from' /var/log/cloud-env/session-php.log && [ -x /usr/sbin/php-fpm8.4 ]"
     check "php 8.4 replaced the snapshot's 8.3" "php -r 'echo PHP_MAJOR_VERSION.\".\".PHP_MINOR_VERSION;' | grep -qx 8.4 && pgrep -x php-fpm8.4 && ! pgrep -x php-fpm8.3"
     check "the site answers 200 on php 8.4" "[ \"\$(curl -s -o /dev/null -w '%{http_code}' http://localhost/)\" = 200 ]"
     check "the session warns about php in english" "grep -q 'WARNING: the checkout asks for PHP 8.4, and this snapshot has PHP 8.3. This session installed PHP 8.4' /out/session-start.txt"
