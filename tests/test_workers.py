@@ -23,8 +23,8 @@ EOF
 workers_not_up
 '''
     # On stdin: pgrep on Linux would match the worker list in the argv of bash -c.
-    with without_machine_state() as isolated:
-        return subprocess.run(['bash', '-s'], input=script, capture_output=True, text=True, check=True, env={**os.environ, **isolated}).stdout.split()
+    with without_machine_state(os.environ) as environment:
+        return subprocess.run(['bash', '-s'], input=script, capture_output=True, text=True, check=True, env=environment).stdout.split()
 
 
 def free_port():
@@ -87,8 +87,8 @@ USES_REVERB={reverb}
 {replacement}
 has_worker '{pattern}' && echo yes || echo no
 '''
-        with without_machine_state() as isolated:
-            return subprocess.run(['bash', '-s'], input=script, capture_output=True, text=True, check=True, env={**os.environ, **isolated}).stdout.strip()
+        with without_machine_state(os.environ) as environment:
+            return subprocess.run(['bash', '-s'], input=script, capture_output=True, text=True, check=True, env=environment).stdout.strip()
 
     def test_it_reads_the_workers_that_detection_gives(self):
         self.assertEqual(self.has_worker('horizon|queue:', horizon='true', reverb='true'), 'yes')

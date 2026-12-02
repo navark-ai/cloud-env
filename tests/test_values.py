@@ -19,13 +19,11 @@ def write_values(state_dir, assignments, environment=None):
     lines = ''.join(f'{name}={value}\n' for name, value in assignments.items())
     script = f'''
 source "{LIB}" 2>/dev/null
-STATE_DIR="{state_dir}"
-VALUES_FILE="{state_dir}/values.sh"
 {lines}
 write_flow_values
 '''
-    with without_machine_state() as isolated:
-        environment = {**(os.environ if environment is None else environment), **isolated}
+    inherited, own = (os.environ, {}) if environment is None else ({}, environment)
+    with without_machine_state(inherited, **own, CLOUD_ENV_STATE_DIR=str(state_dir)) as environment:
         subprocess.run(['bash', '-s'], input=script, capture_output=True, text=True, check=True, env=environment)
     return pathlib.Path(state_dir) / 'values.sh'
 

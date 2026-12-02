@@ -35,8 +35,8 @@ class FrontendFingerprintTest(unittest.TestCase):
 
     def fingerprint(self):
         script = f'source "{LIB}" 2>/dev/null\nROOT_DIR="{self.root}"\nfrontend_fingerprint\n'
-        with without_machine_state() as isolated:
-            return subprocess.run(['bash', '-s'], input=script, capture_output=True, text=True, check=True, env={**os.environ, **isolated}).stdout.strip()
+        with without_machine_state(os.environ) as environment:
+            return subprocess.run(['bash', '-s'], input=script, capture_output=True, text=True, check=True, env=environment).stdout.strip()
 
     def test_a_commit_of_the_same_content_keeps_the_fingerprint(self):
         self.write('resources/js/List.vue', '<template>two</template>')
