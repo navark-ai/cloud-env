@@ -8,6 +8,8 @@ import tempfile
 import time
 import unittest
 
+from tests.isolation import without_machine_state
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 LIB = ROOT / 'lib.sh'
 PACKAGES = ROOT / 'packages.sh'
@@ -18,7 +20,7 @@ class AptTest(unittest.TestCase):
     def setUp(self):
         self.directory = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.directory)
-        for name in ('state', 'logs', 'bin'):
+        for name in ('bin',):
             (self.directory / name).mkdir()
 
     def command(self, name, body):
@@ -29,9 +31,9 @@ class AptTest(unittest.TestCase):
 
     def run_script(self, script, **environment):
         path = f'{self.directory}/bin:{os.path.dirname(TIMEOUT or "/usr/bin/timeout")}:/usr/bin:/bin'
-        environment = {'PATH': path, 'CLOUD_ENV_STATE_DIR': f'{self.directory}/state', 'CLOUD_ENV_LOG_DIR': f'{self.directory}/logs', **environment}
         script = f'source "{LIB}" 2>/dev/null\nsource "{PACKAGES}"\n{script}\n'
-        return subprocess.run(['bash', '-s'], input=script, capture_output=True, text=True, env=environment, timeout=60)
+        with without_machine_state({'PATH': path}, **environment) as environment:
+            return subprocess.run(['bash', '-s'], input=script, capture_output=True, text=True, env=environment, timeout=60)
 
 
 @unittest.skipUnless(TIMEOUT, 'needs the timeout command of coreutils')

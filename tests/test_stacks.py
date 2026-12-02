@@ -5,13 +5,16 @@ import subprocess
 import tempfile
 import unittest
 
+from tests.isolation import without_machine_state
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 LIB = ROOT / 'lib.sh'
 PACKAGES = ROOT / 'packages.sh'
 
 
 def run(script, **environment):
-    return subprocess.run(['bash', '-s'], input=script, capture_output=True, text=True, check=True, env={'PATH': '/usr/bin:/bin:/usr/local/bin', **environment}).stdout
+    with without_machine_state({'PATH': '/usr/bin:/bin:/usr/local/bin'}, **environment) as environment:
+        return subprocess.run(['bash', '-s'], input=script, capture_output=True, text=True, check=True, env=environment).stdout
 
 
 class FindRootDirTest(unittest.TestCase):
@@ -174,7 +177,7 @@ class VersionsTest(unittest.TestCase):
 
     def bash(self, body):
         script = f'source "{LIB}" 2>/dev/null\nROOT_DIR="{self.root}"\n{body}\n'
-        return run(script, CLOUD_ENV_STATE_DIR=str(self.state), CLOUD_ENV_LOG_DIR=str(self.state))
+        return run(script, CLOUD_ENV_STATE_DIR=str(self.state))
 
     def installed(self, php='8.3', engine='mysql', mysql='8.0', postgres='16', stack='laravel'):
         (self.state / 'installed.sh').write_text(

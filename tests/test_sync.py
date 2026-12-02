@@ -7,6 +7,8 @@ import subprocess
 import tempfile
 import unittest
 
+from tests.isolation import without_machine_state
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 LIB = ROOT / 'lib.sh'
 
@@ -35,7 +37,8 @@ class FrontendFingerprintTest(unittest.TestCase):
 
     def fingerprint(self):
         script = f'source "{LIB}" 2>/dev/null\nROOT_DIR="{self.root}"\nfrontend_fingerprint\n'
-        return subprocess.run(['bash', '-s'], input=script, capture_output=True, text=True, check=True).stdout.strip()
+        with without_machine_state(os.environ) as environment:
+            return subprocess.run(['bash', '-s'], input=script, capture_output=True, text=True, check=True, env=environment).stdout.strip()
 
     def test_a_commit_of_the_same_content_keeps_the_fingerprint(self):
         self.write('resources/js/List.vue', '<template>two</template>')

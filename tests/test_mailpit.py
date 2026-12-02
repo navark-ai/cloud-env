@@ -5,6 +5,8 @@ import subprocess
 import tempfile
 import unittest
 
+from tests.isolation import without_machine_state
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 LIB = ROOT / 'lib.sh'
 
@@ -13,7 +15,7 @@ class RepairMailpitTest(unittest.TestCase):
     def setUp(self):
         self.directory = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.directory)
-        for name in ('state', 'logs', 'project', 'bin'):
+        for name in ('state', 'project', 'bin'):
             (self.directory / name).mkdir()
         self.env_file = self.directory / 'project' / '.env'
         self.marker = self.directory / 'state' / 'mail-log-fallback'
@@ -24,14 +26,13 @@ class RepairMailpitTest(unittest.TestCase):
             if install_works else 'return 1'
         script = f'''
 source "{LIB}" 2>/dev/null
-STATE_DIR="{self.directory}/state"
-LOG_DIR="{self.directory}/logs"
 ROOT_DIR="{self.directory}/project"
 install_mailpit() {{ {install}; }}
 repair_mailpit
 '''
-        environment = {'PATH': f'{self.directory}/bin:/usr/bin:/bin'}
-        return subprocess.run(['bash', '-s'], input=script, capture_output=True, text=True, env=environment).returncode
+        path = f'{self.directory}/bin:/usr/bin:/bin'
+        with without_machine_state({'PATH': path}, CLOUD_ENV_STATE_DIR=f'{self.directory}/state') as environment:
+            return subprocess.run(['bash', '-s'], input=script, capture_output=True, text=True, env=environment).returncode
 
     def test_a_repair_puts_the_mail_back_on_mailpit_after_the_setup_fell_back_to_the_log(self):
         self.env_file.write_text('APP_NAME=Demo\nMAIL_MAILER=log\nMAIL_PORT=1025\n')
