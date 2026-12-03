@@ -1,0 +1,45 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# One run at a time. GitHub may replace a pending run with a newer one: the tag job reads
+# every version set on main since the latest tag, so none is lost.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    name: Tag the merged version
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Tag the versions set in environment-setup.sh and create their releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/release-tag.sh
+
+  release-pr:
+    name: Open or refresh the release pull request
+    needs: tag
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Sync release/next with the changes of the VM since the latest version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/release-pr.sh
