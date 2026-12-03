@@ -14,6 +14,9 @@ concurrency:
 jobs:
   tag:
     name: Tag the merged version
+    # A manual run on another branch, such as release/next, would tag a commit that is not
+    # on main. The release-pr job needs this one, so it is skipped too.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
