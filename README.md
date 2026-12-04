@@ -192,20 +192,14 @@ When the clone of this repository fails, the setup script exits 1 and the sessio
 
 ## Change it
 
-To publish a VM version (for example, `v3.2.2`):
+To publish a VM version (for example, `v3.3.0`):
 
-1. Pick an unused tag with `git ls-remote --tags origin`. Set `CLOUD_ENV_VERSION` in `environment-setup.sh` and `version` in `stacks.json` to that tag in the same pull request.
-2. Run the repository checks below and merge the pull request into `main`. Copy its merge commit SHA from GitHub.
-3. Tag that exact commit and push the tag. Replace `MERGE_SHA` with the SHA from step 2.
+1. Merge the pull requests of the change into `main`, as usual. A change of the VM is one that touches a file outside `.github/`, `tests/` and `README.md`.
+2. The Release workflow (`.github/workflows/release.yml`) then opens or refreshes the pull request **release: cloud-env v3.3.0** from `release/next`. It sets `CLOUD_ENV_VERSION` in `environment-setup.sh` and `version` in `stacks.json`, and lists the pull requests it releases. The version follows the latest one: a minor when a pull request comes from a `feat/` branch or has a title starting with "feat", a patch otherwise. For a major or another number, edit both files in that pull request just before merging: the next merge to `main` computes the number again. When `main` has no change of the VM since the latest version, the workflow closes that pull request.
+3. Merge the release pull request when the changes are ready for every project. The workflow tags the merge commit, `v3.3.0`, and creates the GitHub release with the notes and a reminder. A run that failed creates them when it is rerun.
+4. **Update the version in the Claude environment: nothing changes for the sessions until then.** On claude.ai/code, edit the Navark environment, paste the `environment-setup.sh` of the tag in **Setup script**, and save. The release, the run's summary and the release pull request all say so. A new session builds a snapshot with that version.
 
-   ```sh
-   git fetch origin main --tags
-   git tag -a v3.2.2 MERGE_SHA -m "cloud-env v3.2.2"
-   git push origin refs/tags/v3.2.2
-   git ls-remote --tags origin 'refs/tags/v3.2.2^{}'
-   ```
-
-4. Check that the last command prints the merge SHA. On claude.ai/code, edit the Navark environment, paste the tagged `environment-setup.sh` in **Setup script**, and save. A new session builds a snapshot with that version.
+The workflow needs **Allow GitHub Actions to create and approve pull requests** in the repository's Actions settings, or in the organization's. The release pull request is opened with `GITHUB_TOKEN`, so the tests do not run on it: it only changes the two version numbers, and the changes it releases ran them in their own pull requests. Setting the two numbers by hand in a pull request, or pushing a tag by hand, still works: `git tag -a v3.3.0 MERGE_SHA -m "cloud-env v3.3.0" && git push origin refs/tags/v3.3.0`.
 
 - **The flow:** a pull request on Navark, in `resources/flows/default/`. It reaches every worker at Navark's next deploy: no version here, no new snapshot. A run that already downloaded the flow keeps its copy.
 - **A new version:** change `CLOUD_ENV_VERSION` in the environment's setup script. That text change also forces a new snapshot, for every project. There is no API for it, so a person or a browser agent edits the dialog. One environment means a release reaches every project at once: to try one first, create a second environment with the new version and run one session of a project there.
