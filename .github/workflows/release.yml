@@ -37,12 +37,34 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+    env:
+      # The secrets context cannot be read in a step's `if`.
+      HAS_APP_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY != '' }}
     steps:
+      # GitHub holds the workflows of a pull request GITHUB_TOKEN opened, and starts
+      # none for a branch it pushed: the tests would never run on the release pull
+      # request. A token of the Witify Release app (github.com/apps/witify-release)
+      # pushes the branch and opens the pull request instead. Its Client ID is not
+      # a secret. Without the key, or when the token cannot be created, the job
+      # falls back to GITHUB_TOKEN and the tests do not run on it.
+      - name: Create the GitHub App token
+        id: app-token
+        if: ${{ env.HAS_APP_KEY == 'true' }}
+        continue-on-error: true
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: Iv23linHX82XRYEzxsE8
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          token: ${{ steps.app-token.outputs.token || github.token }}
 
       - name: Sync release/next with the changes of the VM since the latest version
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          RELEASE_APP: ${{ steps.app-token.outputs.token != '' }}
         run: bash .github/scripts/release-pr.sh

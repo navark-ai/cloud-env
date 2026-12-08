@@ -16,7 +16,8 @@
 #   patch  otherwise
 # For a major or another number, edit both files in the pull request before merging.
 #
-# Env: GH_TOKEN, GITHUB_REPOSITORY.
+# Env: GH_TOKEN, GITHUB_REPOSITORY, and RELEASE_APP (true when the Witify Release app pushes
+# the branch and opens the pull request, so that the tests run on it).
 set -euo pipefail
 
 setup=environment-setup.sh
@@ -101,6 +102,12 @@ rm -f "${setup}.bak" "${manifest}.bak"
 git commit -q -am "release: cloud-env ${version}"
 git push -q --force origin "$branch"
 
+if [[ "${RELEASE_APP:-false}" == true ]]; then
+  tests_note="The tests run on this pull request at every refresh."
+else
+  tests_note="The tests do not run on this pull request: it is opened with \`GITHUB_TOKEN\`, and the changes it releases ran them in their own pull requests."
+fi
+
 body=$(mktemp)
 {
   echo "Merging this pull request releases **cloud-env ${version}** (${bump}, after ${current}): the release workflow tags the merge commit and creates the GitHub release."
@@ -108,7 +115,7 @@ body=$(mktemp)
   echo "> [!WARNING]"
   echo "> **After the merge, update the version in the Claude environment.** Nothing changes for the sessions until then. On claude.ai/code, edit the Navark environment, paste the \`environment-setup.sh\` of ${version} in **Setup script**, and save. The next session of every project builds a new snapshot, so merge once the changes below are ready for every project."
   echo
-  echo "The only changes are \`CLOUD_ENV_VERSION\` in \`${setup}\` and \`version\` in \`${manifest}\`. Every merge to \`${base}\` refreshes this pull request. For a major or another number, edit both just before merging. The tests do not run on this pull request: it is opened with \`GITHUB_TOKEN\`, and the changes it releases ran them in their own pull requests."
+  echo "The only changes are \`CLOUD_ENV_VERSION\` in \`${setup}\` and \`version\` in \`${manifest}\`. Every merge to \`${base}\` refreshes this pull request. For a major or another number, edit both just before merging. ${tests_note}"
   echo
   echo "## Changes of the VM"
   echo

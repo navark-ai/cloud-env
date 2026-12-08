@@ -1,9 +1,15 @@
 name: Tests
 
+# Runs on pull requests only (witify/workflows, README, Checks): a pull request
+# into main checks the work, then the release pull request, which the Witify
+# Release app pushes at every merge, checks main with the next version.
 on:
   pull_request:
-  push:
-    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
